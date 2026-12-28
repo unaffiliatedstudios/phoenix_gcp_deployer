@@ -75,7 +75,7 @@ defmodule PhoenixGcpDeployer.GithubAnalyzer.Analyzer do
         |> Map.merge(%{
           repo_url: github_url,
           default_branch: default_branch,
-          is_umbrella: is_umbrella_app?(mix_content)
+          is_umbrella: umbrella_app?(mix_content)
         })
 
       {:ok, result}
@@ -130,7 +130,7 @@ defmodule PhoenixGcpDeployer.GithubAnalyzer.Analyzer do
     String.contains?(content, ":#{dep_name}")
   end
 
-  defp is_umbrella_app?(content) do
+  defp umbrella_app?(content) do
     String.contains?(content, "in_umbrella") or String.contains?(content, "apps_path:")
   end
 end

@@ -4,8 +4,8 @@ defmodule PhoenixGcpDeployer.Deployments do
   """
 
   import Ecto.Query
-  alias PhoenixGcpDeployer.Repo
   alias PhoenixGcpDeployer.Deployments.{Deployment, Project}
+  alias PhoenixGcpDeployer.Repo
 
   # --- Projects ---
 
