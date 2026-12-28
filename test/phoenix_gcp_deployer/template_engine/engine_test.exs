@@ -140,6 +140,12 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
   end
 
   describe "render_template/2" do
+    test "only exact bundled names are accepted" do
+      for name <- ["./dockerfile.eex", "terraform/../dockerfile.eex", "../README.md"] do
+        assert {:error, {:template_not_found, ^name}} = Engine.render_template(name, @base_context)
+      end
+    end
+
     test "returns error for non-existent template" do
       assert {:error, {:template_not_found, "nonexistent.eex"}} =
                Engine.render_template("nonexistent.eex", @base_context)
@@ -155,15 +161,11 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
             ) do
         context = %{@base_context | app_name: app_name}
 
-        case Engine.generate_all(context) do
-          {:ok, files} ->
-            Enum.each(files, fn {_key, content} ->
-              assert String.contains?(content, app_name)
-            end)
+        assert {:ok, files} = Engine.generate_all(context)
 
-          {:error, _} ->
-            true
-        end
+        Enum.each(files, fn {_key, content} ->
+          assert String.contains?(content, app_name)
+        end)
       end
     end
   end

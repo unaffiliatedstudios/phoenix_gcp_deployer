@@ -2,11 +2,27 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   @moduledoc """
   Generates deployment configuration files from EEx templates.
 
-  All templates live under `priv/templates/`. Rendering is done with EEx
-  using safe binding so that user inputs cannot inject arbitrary code.
+  Only the bundled templates are compiled. Values still need validation
+  for the destination format before generated files are applied.
   """
 
-  @templates_dir :phoenix_gcp_deployer |> :code.priv_dir() |> Path.join("templates")
+  require EEx
+
+  @templates [
+    {"dockerfile.eex", :dockerfile, ~w(app_name elixir_version otp_version)a},
+    {"cloudbuild.yaml.eex", :cloudbuild, ~w(app_name environment gcp_project_id gcp_region)a},
+    {"terraform/main.tf.eex", :terraform_main,
+     ~w(app_name db_version enable_armor enable_secret_manager environment gcp_project_id use_vpc)a},
+    {"terraform/variables.tf.eex", :terraform_variables,
+     ~w(app_name cpu_count db_disk_size_gb db_tier domain_name environment gcp_project_id
+        gcp_region gcp_zone max_instances memory_mb min_instances)a},
+    {"terraform/outputs.tf.eex", :terraform_outputs, [:app_name]}
+  ]
+
+  for {file, name, keys} <- @templates do
+    path = Path.expand("../../../priv/templates/#{file}", __DIR__)
+    EEx.function_from_file(:defp, name, path, keys)
+  end
 
   @type render_context :: %{
           app_name: String.t(),
@@ -62,27 +78,19 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
     end
   end
 
-  @doc """
-  Renders a single named template with the provided context.
-
-  Template names are relative to `priv/templates/`.
-  """
+  @doc "Renders an exact bundled template name without opening files at runtime."
   @spec render_template(String.t(), render_context()) :: {:ok, String.t()} | {:error, term()}
-  def render_template(template_name, context) do
-    template_path = Path.join(@templates_dir, template_name)
+  for {file, name, keys} <- @templates do
+    args = for key <- keys, do: quote(do: Map.fetch!(unquote(Macro.var(:context, nil)), unquote(key)))
 
-    if File.exists?(template_path) do
-      try do
-        binding = Map.to_list(context)
-        result = EEx.eval_file(template_path, binding)
-        {:ok, result}
-      rescue
-        e -> {:error, {:render_error, Exception.message(e)}}
-      end
-    else
-      {:error, {:template_not_found, template_name}}
+    def render_template(unquote(file), context) do
+      {:ok, unquote(name)(unquote_splicing(args))}
+    rescue
+      _ -> {:error, {:render_error, unquote(file)}}
     end
   end
+
+  def render_template(name, _context), do: {:error, {:template_not_found, name}}
 
   @doc """
   Builds the render context from a deployment struct and analysis result.
