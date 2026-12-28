@@ -15,8 +15,8 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
 
   alias PhoenixGcpDeployer.{CostCalculator.Calculator, GithubAnalyzer.Analyzer}
   alias PhoenixGcpDeployer.Deployments.Deployment
-  alias PhoenixGcpDeployer.TemplateEngine.Engine
   alias PhoenixGcpDeployer.SecurityChecker.Checker
+  alias PhoenixGcpDeployer.TemplateEngine.Engine
 
   @steps [:repo, :env, :database, :compute, :security, :review]
 
@@ -344,7 +344,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
         </div>
       </div>
 
-      <form phx-change="update_config">
+      <form id="deploy-environment-form" phx-change="update_config">
         <div class="space-y-5">
           <.config_field label="Environment" name="config[environment]" value={@config[:environment]}>
             <select name="config[environment]" class="form-select-dark">
@@ -398,7 +398,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
       <h2 class="text-xl font-bold text-white mb-2">Database Configuration</h2>
       <p class="text-slate-400 text-sm mb-6">Cloud SQL PostgreSQL instance settings.</p>
 
-      <form phx-change="update_config">
+      <form id="deploy-database-form" phx-change="update_config">
         <div class="space-y-5">
           <.config_field label="Machine Tier" name="config[db_tier]" value={@config[:db_tier]}>
             <select name="config[db_tier]" class="form-select-dark">
@@ -441,7 +441,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
       <h2 class="text-xl font-bold text-white mb-2">Compute Configuration</h2>
       <p class="text-slate-400 text-sm mb-6">Cloud Run auto-scaling and resource settings.</p>
 
-      <form phx-change="update_config">
+      <form id="deploy-compute-form" phx-change="update_config">
         <div class="space-y-5">
           <div class="grid grid-cols-2 gap-4">
             <.config_field label="Min Instances" name="config[min_instances]" value={@config[:min_instances]}>
@@ -504,7 +504,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
       <h2 class="text-xl font-bold text-white mb-2">Security Settings</h2>
       <p class="text-slate-400 text-sm mb-6">Configure security features for your deployment.</p>
 
-      <form phx-change="update_config">
+      <form id="deploy-security-form" phx-change="update_config">
         <div class="space-y-4">
           <.security_toggle
             name="config[enable_secret_manager]"
@@ -753,19 +753,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
     _ -> config
   end
 
-  defp recalculate_cost(config) do
-    Calculator.estimate(%{
-      min_instances: config[:min_instances] || 1,
-      max_instances: config[:max_instances] || 10,
-      memory_mb: config[:memory_mb] || 512,
-      cpu_count: config[:cpu_count] || 1,
-      db_tier: config[:db_tier] || "db-f1-micro",
-      db_disk_size_gb: config[:db_disk_size_gb] || 10,
-      enable_cdn: config[:enable_cdn] || false,
-      enable_armor: config[:enable_armor] || false,
-      enable_secret_manager: config[:enable_secret_manager] || true
-    })
-  end
+  defp recalculate_cost(config), do: Calculator.estimate(config)
 
   defp next_step(current) do
     idx = Enum.find_index(@steps, &(&1 == current)) || 0

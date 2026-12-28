@@ -2,11 +2,9 @@
   verbose: false,
   quiet: false,
   exit: :low,
-  format: :txt,
-  out: "",
+  format: "txt",
   threshold: :low,
   skip: false,
-  router: "",
   ignore: [],
   ignore_files: []
 ]
