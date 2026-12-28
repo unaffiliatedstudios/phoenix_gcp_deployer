@@ -18,6 +18,23 @@ defmodule PhoenixGcpDeployerWeb.DeployLiveTest do
   end
   """
 
+  test "VM selection changes the form and estimate", %{conn: conn} do
+    {:ok, lv, _} = live(conn, ~p"/deploy")
+    render_click(lv, "next_step")
+    render_change(lv, "update_config", %{"config" => %{"gcp_project_id" => "demo-project"}})
+    render_click(lv, "next_step")
+    assert has_element?(lv, "select[name='config[db_tier]']")
+
+    lv |> form("#deploy-database-form", config: %{db_provider: "compute_engine"}) |> render_change()
+    refute has_element?(lv, "select[name='config[db_tier]']")
+    assert has_element?(lv, "input[name='config[vm_monthly_cents]']")
+    render_click(lv, "next_step")
+    render_click(lv, "next_step")
+    assert render_click(lv, "next_step") =~ "Subtotal excluding VM"
+    render_click(lv, "generate")
+    assert render(lv) =~ "PRIVATE_RANGES_ONLY"
+  end
+
   describe "mount" do
     test "renders the repo step by default", %{conn: conn} do
       stub(MockClient, :fetch_repo_info, fn _, _ -> {:ok, %{"default_branch" => "main"}} end)

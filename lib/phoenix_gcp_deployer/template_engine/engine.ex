@@ -9,6 +9,10 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   require EEx
 
   @templates [
+    {"vm/main.tf.eex", :vm_main, ~w(min_instances max_instances cpu_count memory_mb)a},
+    {"vm/variables.tf.eex", :vm_variables, ~w(gcp_project_id gcp_region service_name)a},
+    {"vm/outputs.tf.eex", :vm_outputs, []},
+    {"vm/cloudbuild.yaml.eex", :vm_cloudbuild, ~w(gcp_region service_name)a},
     {"dockerfile.eex", :dockerfile, ~w(app_name elixir_version otp_version)a},
     {"cloudbuild.yaml.eex", :cloudbuild, ~w(app_name environment gcp_project_id gcp_region)a},
     {"terraform/main.tf.eex", :terraform_main,
@@ -62,11 +66,47 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   """
   @spec generate_all(render_context()) :: {:ok, generated_files()} | {:error, term()}
   def generate_all(context) do
+    case Map.get(context, :db_provider, "cloud_sql") do
+      "cloud_sql" -> package(context, "terraform/", "")
+      "compute_engine" -> vm_package(context)
+      _ -> {:error, :unknown_database_provider}
+    end
+  end
+
+  defp vm_package(ctx) do
+    service = String.replace(ctx.app_name || "", "_", "-") <> "-" <> ctx.environment
+
+    cond do
+      not ctx.use_vpc or not ctx.enable_secret_manager ->
+        {:error, :vm_requires_private_access}
+
+      ctx.enable_armor or ctx.enable_cdn ->
+        {:error, :unsupported_vm_options}
+
+      not Enum.all?([service, ctx.gcp_project_id, ctx.gcp_region], &valid_name?/1) ->
+        {:error, :invalid_vm_names}
+
+      not Enum.all?(
+        [ctx.min_instances, ctx.max_instances, ctx.cpu_count, ctx.memory_mb],
+        &is_integer/1
+      ) ->
+        {:error, :invalid_vm_limits}
+
+      true ->
+        package(Map.put(ctx, :service_name, service), "vm/", "vm/")
+    end
+  end
+
+  defp valid_name?(value) do
+    is_binary(value) and Regex.match?(~r/\A[a-z][a-z0-9-]{0,61}[a-z0-9]\z/, value)
+  end
+
+  defp package(context, tf, build) do
     with {:ok, dockerfile} <- render_template("dockerfile.eex", context),
-         {:ok, tf_main} <- render_template("terraform/main.tf.eex", context),
-         {:ok, tf_vars} <- render_template("terraform/variables.tf.eex", context),
-         {:ok, tf_outputs} <- render_template("terraform/outputs.tf.eex", context),
-         {:ok, cloudbuild} <- render_template("cloudbuild.yaml.eex", context) do
+         {:ok, tf_main} <- render_template(tf <> "main.tf.eex", context),
+         {:ok, tf_vars} <- render_template(tf <> "variables.tf.eex", context),
+         {:ok, tf_outputs} <- render_template(tf <> "outputs.tf.eex", context),
+         {:ok, cloudbuild} <- render_template(build <> "cloudbuild.yaml.eex", context) do
       {:ok,
        %{
          dockerfile: dockerfile,
@@ -81,9 +121,11 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   @doc "Renders an exact bundled template name without opening files at runtime."
   @spec render_template(String.t(), render_context()) :: {:ok, String.t()} | {:error, term()}
   for {file, name, keys} <- @templates do
-    args = for key <- keys, do: quote(do: Map.fetch!(unquote(Macro.var(:context, nil)), unquote(key)))
+    args =
+      for key <- keys, do: quote(do: Map.fetch!(unquote(Macro.var(:context, nil)), unquote(key)))
 
     def render_template(unquote(file), context) do
+      _ = context
       {:ok, unquote(name)(unquote_splicing(args))}
     rescue
       _ -> {:error, {:render_error, unquote(file)}}
@@ -98,13 +140,14 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   @spec build_context(map(), map()) :: render_context()
   def build_context(deployment, analysis \\ %{}) do
     %{
-      app_name: Map.get(analysis, :name, "myapp"),
+      app_name: analysis[:name] || "myapp",
       environment: deployment.environment,
       gcp_project_id: deployment.gcp_project_id || "",
       gcp_region: deployment.gcp_region,
       gcp_zone: deployment.gcp_zone,
-      elixir_version: Map.get(analysis, :elixir_version, "1.18"),
+      elixir_version: analysis[:elixir_version] || "1.18",
       otp_version: "27",
+      db_provider: Map.get(deployment, :db_provider, "cloud_sql"),
       db_tier: deployment.db_tier,
       db_version: deployment.db_version,
       db_disk_size_gb: deployment.db_disk_size_gb,

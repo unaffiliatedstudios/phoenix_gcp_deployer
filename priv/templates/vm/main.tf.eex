@@ -1,0 +1,77 @@
+# Existing PostgreSQL on Compute Engine. Use independent state for a NEW service.
+# The VM, VPC, firewall, credentials, backups and migrations remain operator-managed.
+terraform {
+  required_version = ">= 1.6"
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 6.0"
+    }
+  }
+}
+
+provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+locals {
+  secrets = {
+    DATABASE_URL    = var.database_url_secret
+    SECRET_KEY_BASE = var.secret_key_base_secret
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "runtime" {
+  for_each  = local.secrets
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${var.runtime_account}"
+}
+
+resource "google_cloud_run_v2_service" "web" {
+  name       = var.service_name
+  location   = var.region
+  depends_on = [google_secret_manager_secret_iam_member.runtime]
+
+  template {
+    service_account = var.runtime_account
+    scaling {
+      min_instance_count = <%= min_instances %>
+      max_instance_count = <%= max_instances %>
+    }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = var.network
+        subnetwork = var.subnetwork
+      }
+    }
+    containers {
+      image = var.image
+      resources {
+        limits = {
+          cpu    = "<%= cpu_count %>"
+          memory = "<%= memory_mb %>Mi"
+        }
+      }
+      env {
+        name  = "PHX_HOST"
+        value = var.hostname
+      }
+      dynamic "env" {
+        for_each = local.secrets
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = var.secret_versions[env.key]
+            }
+          }
+        }
+      }
+    }
+  }
+}

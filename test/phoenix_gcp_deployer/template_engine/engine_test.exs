@@ -29,6 +29,32 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
   }
 
   describe "generate_all/1" do
+    test "VM package connects privately without provisioning a managed database" do
+      context = Map.put(@base_context, :db_provider, "compute_engine")
+      assert {:ok, files} = Engine.generate_all(context)
+      assert files.terraform_main =~ "PRIVATE_RANGES_ONLY"
+      assert files.terraform_main =~ "network_interfaces"
+      assert files.terraform_main =~ "google_secret_manager_secret_iam_member"
+      assert files.terraform_main =~ "secret_key_ref"
+      assert files.terraform_variables =~ "my-app-production"
+
+      for excluded <- ~w(google_sql_ cloud_sql /cloudsql cloudsql.client secret_data allUsers) do
+        refute Enum.any?(files, fn {_, body} -> String.contains?(body, excluded) end)
+      end
+    end
+
+    test "rejects incomplete VM configuration and unknown providers" do
+      context = Map.put(@base_context, :db_provider, "compute_engine")
+
+      for option <- [:use_vpc, :enable_secret_manager] do
+        assert {:error, :vm_requires_private_access} =
+                 Engine.generate_all(Map.put(context, option, false))
+      end
+
+      assert {:error, :unknown_database_provider} =
+               Engine.generate_all(%{context | db_provider: "other"})
+    end
+
     test "generates all expected file types" do
       assert {:ok, files} = Engine.generate_all(@base_context)
 
@@ -142,7 +168,8 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
   describe "render_template/2" do
     test "only exact bundled names are accepted" do
       for name <- ["./dockerfile.eex", "terraform/../dockerfile.eex", "../README.md"] do
-        assert {:error, {:template_not_found, ^name}} = Engine.render_template(name, @base_context)
+        assert {:error, {:template_not_found, ^name}} =
+                 Engine.render_template(name, @base_context)
       end
     end
 

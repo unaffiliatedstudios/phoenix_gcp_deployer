@@ -30,6 +30,8 @@ defmodule PhoenixGcpDeployer.CostCalculator.Calculator do
   @type cost_breakdown :: %{
           cloud_run: float(),
           cloud_sql: float(),
+          vm_monthly: float() | nil,
+          subtotal_only: boolean(),
           cloud_armor: float(),
           cdn: float(),
           secret_manager: float(),
@@ -59,16 +61,20 @@ defmodule PhoenixGcpDeployer.CostCalculator.Calculator do
   @spec estimate(deployment_config()) :: cost_breakdown()
   def estimate(config) do
     cloud_run = estimate_cloud_run(config)
-    cloud_sql = estimate_cloud_sql(config)
+    vm? = Map.get(config, :db_provider, "cloud_sql") == "compute_engine"
+    cloud_sql = if vm?, do: 0.0, else: estimate_cloud_sql(config)
+    vm_monthly = if vm? && Map.get(config, :vm_monthly_cents), do: config.vm_monthly_cents / 100
     cloud_armor = if config.enable_armor, do: estimate_cloud_armor(), else: 0.0
     cdn = if config.enable_cdn, do: estimate_cdn(), else: 0.0
     secret_manager = if config.enable_secret_manager, do: estimate_secret_manager(), else: 0.0
 
-    total = cloud_run + cloud_sql + cloud_armor + cdn + secret_manager
+    total = cloud_run + cloud_sql + (vm_monthly || 0.0) + cloud_armor + cdn + secret_manager
 
     %{
       cloud_run: round_cents(cloud_run),
       cloud_sql: round_cents(cloud_sql),
+      vm_monthly: vm_monthly,
+      subtotal_only: vm? and is_nil(vm_monthly),
       cloud_armor: round_cents(cloud_armor),
       cdn: round_cents(cdn),
       secret_manager: round_cents(secret_manager),

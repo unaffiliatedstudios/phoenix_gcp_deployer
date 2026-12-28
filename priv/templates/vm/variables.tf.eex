@@ -1,0 +1,26 @@
+variable "project_id" {
+  type    = string
+  default = "<%= gcp_project_id %>"
+}
+variable "region" {
+  type    = string
+  default = "<%= gcp_region %>"
+}
+variable "service_name" {
+  type    = string
+  default = "<%= service_name %>"
+}
+variable "network" { type = string }
+variable "subnetwork" { type = string }
+variable "runtime_account" { type = string }
+variable "hostname" { type = string }
+variable "image" { type = string }
+# Supply existing Secret Manager IDs only. Never put credentials in these fields.
+variable "database_url_secret" { type = string }
+variable "secret_key_base_secret" { type = string }
+variable "secret_versions" {
+  type = object({
+    DATABASE_URL    = number
+    SECRET_KEY_BASE = number
+  })
+}
