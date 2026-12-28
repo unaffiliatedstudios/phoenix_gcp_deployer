@@ -17,6 +17,8 @@ defmodule PhoenixGcpDeployer.Deployments.Deployment do
     field :gcp_region, :string, default: "us-central1"
     field :gcp_zone, :string, default: "us-central1-a"
 
+    field :db_provider, :string, default: "cloud_sql"
+    field :vm_monthly_cents, :integer
     field :db_tier, :string, default: "db-f1-micro"
     field :db_version, :string, default: "POSTGRES_15"
     field :db_disk_size_gb, :integer, default: 10
@@ -54,6 +56,8 @@ defmodule PhoenixGcpDeployer.Deployments.Deployment do
       :gcp_project_id,
       :gcp_region,
       :gcp_zone,
+      :db_provider,
+      :vm_monthly_cents,
       :db_tier,
       :db_version,
       :db_disk_size_gb,
@@ -73,7 +77,9 @@ defmodule PhoenixGcpDeployer.Deployments.Deployment do
       :cloudbuild_config,
       :status
     ])
-    |> validate_required([:name, :environment, :gcp_region])
+    |> validate_required([:name, :environment, :gcp_region, :db_provider])
+    |> validate_inclusion(:db_provider, ~w(cloud_sql compute_engine))
+    |> validate_number(:vm_monthly_cents, greater_than_or_equal_to: 0, less_than: 1_000_000_000)
     |> validate_inclusion(:environment, @valid_environments)
     |> validate_inclusion(:status, @valid_statuses)
     |> validate_inclusion(:ssl_policy, @valid_ssl_policies)

@@ -18,6 +18,23 @@ defmodule PhoenixGcpDeployer.CostCalculator.CalculatorTest do
   }
 
   describe "estimate/1" do
+    test "VM subtotal excludes Cloud SQL and distinguishes unknown cost from zero" do
+      vm = Map.put(@base_config, :db_provider, "compute_engine")
+      subtotal = Calculator.estimate(vm)
+      assert subtotal.subtotal_only
+      assert subtotal.cloud_sql == 0.0
+      assert is_nil(subtotal.vm_monthly)
+      free = Calculator.estimate(Map.put(vm, :vm_monthly_cents, 0))
+      refute free.subtotal_only
+      assert free.total == subtotal.total
+      priced = Calculator.estimate(Map.put(vm, :vm_monthly_cents, 1234))
+      assert priced.vm_monthly == 12.34
+      assert_in_delta priced.total, subtotal.total + 12.34, 0.001
+
+      assert Calculator.estimate(%{vm | db_provider: "cloud_sql"}) ==
+               Calculator.estimate(@base_config)
+    end
+
     test "returns a map with all cost components" do
       result = Calculator.estimate(@base_config)
 
@@ -140,7 +157,13 @@ defmodule PhoenixGcpDeployer.CostCalculator.CalculatorTest do
               enable_cdn <- StreamData.boolean()
             ) do
         base = Calculator.estimate(%{@base_config | enable_armor: false, enable_cdn: false})
-        with_features = Calculator.estimate(%{@base_config | enable_armor: enable_armor, enable_cdn: enable_cdn})
+
+        with_features =
+          Calculator.estimate(%{
+            @base_config
+            | enable_armor: enable_armor,
+              enable_cdn: enable_cdn
+          })
 
         assert with_features.total >= base.total
       end

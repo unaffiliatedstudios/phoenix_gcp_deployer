@@ -5,7 +5,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
   Steps:
     1. :repo    — Enter GitHub URL and analyze
     2. :env     — Select environment and GCP project
-    3. :database — Configure Cloud SQL
+    3. :database — Choose PostgreSQL hosting
     4. :compute  — Configure Cloud Run scaling/resources
     5. :security — Security settings
     6. :review   — Review, cost estimate, and generate
@@ -54,9 +54,9 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
   end
 
   def handle_event("update_config", %{"config" => params}, socket) do
-    config = merge_config(socket.assigns.config, params)
+    config = socket.assigns.config |> merge_config(params) |> database_options()
     cost = if socket.assigns.step == :review, do: recalculate_cost(config), else: socket.assigns.cost_estimate
-    {:noreply, socket |> assign(:config, config) |> assign(:cost_estimate, cost)}
+    {:noreply, assign(socket, config: config, cost_estimate: cost, generated_files: nil)}
   end
 
   def handle_event("next_step", _params, socket) do
@@ -110,6 +110,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
         {:ok, analysis} ->
           socket
           |> assign(:analysis_result, analysis)
+          |> assign(:generated_files, nil)
           |> assign(:analyzing, false)
           |> assign(:config, Map.put(socket.assigns.config, :app_name, analysis[:name] || "myapp"))
           |> assign(:step, :env)
@@ -140,7 +141,9 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
           |> assign(:generating, false)
 
         {:error, _reason} ->
-          assign(socket, :generating, false)
+          socket
+          |> assign(:generating, false)
+          |> put_flash(:error, "Could not generate the package. Check your project ID, region and app name.")
       end
 
     {:noreply, socket}
@@ -396,39 +399,60 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
     ~H"""
     <div>
       <h2 class="text-xl font-bold text-white mb-2">Database Configuration</h2>
-      <p class="text-slate-400 text-sm mb-6">Cloud SQL PostgreSQL instance settings.</p>
+      <p class="text-slate-400 text-sm mb-6">Choose who manages PostgreSQL.</p>
 
       <form id="deploy-database-form" phx-change="update_config">
         <div class="space-y-5">
-          <.config_field label="Machine Tier" name="config[db_tier]" value={@config[:db_tier]}>
-            <select name="config[db_tier]" class="form-select-dark">
-              <option value="db-f1-micro">db-f1-micro — 0.6 vCPU, 614 MB (dev/test)</option>
-              <option value="db-g1-small">db-g1-small — 1 vCPU, 1.7 GB</option>
-              <option value="db-n1-standard-1">db-n1-standard-1 — 1 vCPU, 3.75 GB</option>
-              <option value="db-n1-standard-2">db-n1-standard-2 — 2 vCPU, 7.5 GB</option>
-              <option value="db-n1-standard-4">db-n1-standard-4 — 4 vCPU, 15 GB</option>
-              <option value="db-n1-highmem-2">db-n1-highmem-2 — 2 vCPU, 13 GB</option>
+          <label class="block text-sm text-slate-200">
+            PostgreSQL hosting
+            <select name="config[db_provider]" class="form-select-dark">
+              <option value="cloud_sql" selected={@config.db_provider == "cloud_sql"}>Cloud SQL · Google managed</option>
+              <option value="compute_engine" selected={@config.db_provider == "compute_engine"}>Compute Engine · Existing PostgreSQL VM</option>
             </select>
-          </.config_field>
+          </label>
 
-          <.config_field label="PostgreSQL Version" name="config[db_version]" value={@config[:db_version]}>
-            <select name="config[db_version]" class="form-select-dark">
-              <option value="POSTGRES_16">PostgreSQL 16</option>
-              <option value="POSTGRES_15">PostgreSQL 15</option>
-              <option value="POSTGRES_14">PostgreSQL 14</option>
-            </select>
-          </.config_field>
+          <div :if={@config.db_provider == "compute_engine"} class="space-y-4 text-sm text-slate-300">
+            <p>Connect over the VPC to an existing private PostgreSQL server. You manage patching, TLS, backups and recovery.</p>
+            <label class="block">
+              Monthly VM cost in USD (optional)
+              <input name="config[vm_monthly_cents]" class="form-input-dark" type="number"
+                step="0.01" min="0" max="9999999" placeholder="Leave blank for subtotal"
+                value={if @config.vm_monthly_cents, do: @config.vm_monthly_cents / 100} />
+            </label>
+            <p>Include compute, disk, snapshots and networking. Use the share attributed to this app.</p>
+          </div>
 
-          <.config_field label="Disk Size (GB)" name="config[db_disk_size_gb]" value={@config[:db_disk_size_gb]}>
-            <input
-              type="number"
-              name="config[db_disk_size_gb]"
-              value={@config[:db_disk_size_gb]}
-              min="10"
-              max="64000"
-              class="form-input-dark"
-            />
-          </.config_field>
+          <div :if={@config.db_provider == "cloud_sql"} class="space-y-5">
+            <.config_field label="Machine Tier" name="config[db_tier]" value={@config[:db_tier]}>
+              <select name="config[db_tier]" class="form-select-dark">
+                <option value="db-f1-micro">db-f1-micro — 0.6 vCPU, 614 MB (dev/test)</option>
+                <option value="db-g1-small">db-g1-small — 1 vCPU, 1.7 GB</option>
+                <option value="db-n1-standard-1">db-n1-standard-1 — 1 vCPU, 3.75 GB</option>
+                <option value="db-n1-standard-2">db-n1-standard-2 — 2 vCPU, 7.5 GB</option>
+                <option value="db-n1-standard-4">db-n1-standard-4 — 4 vCPU, 15 GB</option>
+                <option value="db-n1-highmem-2">db-n1-highmem-2 — 2 vCPU, 13 GB</option>
+              </select>
+            </.config_field>
+
+            <.config_field label="PostgreSQL Version" name="config[db_version]" value={@config[:db_version]}>
+              <select name="config[db_version]" class="form-select-dark">
+                <option value="POSTGRES_16">PostgreSQL 16</option>
+                <option value="POSTGRES_15">PostgreSQL 15</option>
+                <option value="POSTGRES_14">PostgreSQL 14</option>
+              </select>
+            </.config_field>
+
+            <.config_field label="Disk Size (GB)" name="config[db_disk_size_gb]" value={@config[:db_disk_size_gb]}>
+              <input
+                type="number"
+                name="config[db_disk_size_gb]"
+                value={@config[:db_disk_size_gb]}
+                min="10"
+                max="64000"
+                class="form-input-dark"
+              />
+            </.config_field>
+          </div>
         </div>
       </form>
     </div>
@@ -481,6 +505,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
             <label class="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                disabled={@config.db_provider == "compute_engine"}
                 name="config[use_vpc]"
                 checked={@config[:use_vpc]}
                 value="true"
@@ -488,7 +513,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
               />
               <div>
                 <p class="text-white text-sm font-medium">Enable VPC networking</p>
-                <p class="text-slate-500 text-xs">Required for private Cloud SQL access (recommended)</p>
+                <p class="text-slate-500 text-xs">Required for private database access</p>
               </div>
             </label>
           </div>
@@ -507,6 +532,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
       <form id="deploy-security-form" phx-change="update_config">
         <div class="space-y-4">
           <.security_toggle
+            :if={@config.db_provider == "cloud_sql"}
             name="config[enable_secret_manager]"
             checked={@config[:enable_secret_manager]}
             title="Secret Manager"
@@ -515,6 +541,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
           />
 
           <.security_toggle
+            :if={@config.db_provider == "cloud_sql"}
             name="config[enable_armor]"
             checked={@config[:enable_armor]}
             title="Cloud Armor WAF"
@@ -522,13 +549,17 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
           />
 
           <.security_toggle
+            :if={@config.db_provider == "cloud_sql"}
             name="config[enable_cdn]"
             checked={@config[:enable_cdn]}
             title="Cloud CDN"
             description="Cache static assets at Google's edge locations for faster global delivery"
           />
 
-          <.config_field label="SSL Policy" name="config[ssl_policy]" value={@config[:ssl_policy]}>
+          <p :if={@config.db_provider == "compute_engine"} class="text-sm text-slate-300">
+            Direct VPC egress and Secret Manager are required. Manage database TLS, CDN and Armor separately.
+          </p>
+          <.config_field :if={@config.db_provider == "cloud_sql"} label="SSL Policy" name="config[ssl_policy]" value={@config[:ssl_policy]}>
             <select name="config[ssl_policy]" class="form-select-dark">
               <option value="modern">Modern — TLS 1.2+ only (recommended)</option>
               <option value="restricted">Restricted — TLS 1.2+ strict ciphers</option>
@@ -553,17 +584,25 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
         </h3>
         <div class="grid grid-cols-3 gap-3 mb-4">
           <.cost_row label="Cloud Run" value={@cost_estimate.cloud_run} />
-          <.cost_row label="Cloud SQL" value={@cost_estimate.cloud_sql} />
+          <.cost_row :if={@config.db_provider == "cloud_sql"} label="Cloud SQL" value={@cost_estimate.cloud_sql} />
+          <.cost_row :if={@cost_estimate.vm_monthly} label="VM (your estimate)" value={@cost_estimate.vm_monthly} />
+          <p :if={@cost_estimate.subtotal_only} class="text-sm text-amber-300">VM cost unknown</p>
           <.cost_row label="Security" value={@cost_estimate.cloud_armor + @cost_estimate.secret_manager} />
         </div>
         <div class="pt-3 border-t border-orange-500/20 flex justify-between items-center">
-          <span class="text-white font-semibold">Total</span>
+          <span class="text-white font-semibold">{if @cost_estimate.subtotal_only, do: "Subtotal excluding VM", else: "Total"}</span>
           <span class="text-2xl font-bold text-orange-400">$<%= @cost_estimate.total %>/mo</span>
         </div>
       </div>
 
+      <p :if={@config.db_provider == "compute_engine"} class="mb-5 text-sm text-amber-200">
+        Existing PostgreSQL VM · Build only. Supply your private database URL through Secret Manager.
+        Review Terraform inputs and run migrations separately. Use separate state for a new service.
+        This package does not provision a VM or migrate a Cloud SQL database.
+      </p>
+
       <!-- Security Report -->
-      <div :if={@security_report} class="mb-6 p-5 rounded-xl bg-white/5 border border-white/10">
+      <div :if={@security_report && @config.db_provider == "cloud_sql"} class="mb-6 p-5 rounded-xl bg-white/5 border border-white/10">
         <h3 class="text-white font-semibold mb-3 flex items-center gap-2 justify-between">
           <span class="flex items-center gap-2">
             <span>🔒</span> Security Score
@@ -610,6 +649,7 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
           <.file_preview title="Dockerfile" content={@generated_files.dockerfile} />
           <.file_preview title="terraform/main.tf" content={@generated_files.terraform_main} />
           <.file_preview title="terraform/variables.tf" content={@generated_files.terraform_variables} />
+          <.file_preview title="terraform/outputs.tf" content={@generated_files.terraform_outputs} />
           <.file_preview title="cloudbuild.yaml" content={@generated_files.cloudbuild} />
         </div>
       </div>
@@ -717,6 +757,8 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
       gcp_project_id: "",
       gcp_region: "us-central1",
       gcp_zone: "us-central1-a",
+      db_provider: "cloud_sql",
+      vm_monthly_cents: nil,
       db_tier: "db-f1-micro",
       db_version: "POSTGRES_15",
       db_disk_size_gb: 10,
@@ -733,24 +775,45 @@ defmodule PhoenixGcpDeployerWeb.DeployLive.Index do
     }
   end
 
+  defp database_options(%{db_provider: "compute_engine"} = config) do
+    %{config | use_vpc: true, enable_secret_manager: true, enable_cdn: false, enable_armor: false}
+  end
+
+  defp database_options(config), do: config
+
+  defp monthly_cents(text) do
+    case Float.parse(text) do
+      {amount, ""} when amount >= 0 and amount <= 9_999_999 -> round(amount * 100)
+      _ -> nil
+    end
+  end
+
   defp merge_config(config, params) do
+    Enum.reduce(config, config, fn {key, previous}, acc ->
+      k = Atom.to_string(key)
+
+      Map.put(acc, key, parse_config(k, Map.get(params, k), previous))
+    end)
+  end
+
+  defp parse_config(k, v, previous) do
     bool_fields = ~w(use_vpc enable_cdn enable_secret_manager enable_armor)
     int_fields = ~w(db_disk_size_gb min_instances max_instances memory_mb cpu_count)
 
-    Enum.reduce(params, config, fn {k, v}, acc ->
-      key = String.to_existing_atom(k)
+    cond do
+      not is_binary(v) -> previous
+      k == "vm_monthly_cents" -> monthly_cents(v)
+      k in bool_fields -> v == "true"
+      k in int_fields -> parse_integer(v, previous)
+      true -> v
+    end
+  end
 
-      parsed =
-        cond do
-          k in bool_fields -> v == "true"
-          k in int_fields -> String.to_integer(v)
-          true -> v
-        end
-
-      Map.put(acc, key, parsed)
-    end)
-  rescue
-    _ -> config
+  defp parse_integer(value, previous) do
+    case Integer.parse(value) do
+      {number, ""} -> number
+      _ -> previous
+    end
   end
 
   defp recalculate_cost(config), do: Calculator.estimate(config)
