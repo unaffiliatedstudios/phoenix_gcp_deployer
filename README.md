@@ -45,6 +45,10 @@ Verify a fresh database connection and TLS before routing traffic. Public
 invocation, domain mapping, CDN and Armor are outside this template.
 The package creates no VM and performs no data migration.
 
+## Working on the deployer
+
+Start with the [engineering handoff](docs/handoff.md) for the current baseline, [architecture](docs/architecture.md) and [shared development workflow](docs/workstreams.md).
+
 ## Local development
 
 To start your Phoenix server:
