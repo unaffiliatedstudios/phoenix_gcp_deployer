@@ -165,6 +165,63 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
     end
   end
 
+  describe "Cloud SQL package" do
+    test "leaves Terraform interpolation unescaped" do
+      assert {:ok, files} = Engine.generate_all(@base_context)
+      refute files.terraform_main =~ "\\${"
+
+      assert files.terraform_main =~
+               "serviceAccount:${google_service_account.my_app_runtime.email}"
+    end
+
+    test "Cloud Run neither references itself nor sets the reserved PORT variable" do
+      assert {:ok, %{terraform_main: main}} = Engine.generate_all(@base_context)
+      refute main =~ "google_cloud_run_v2_service.my_app.uri"
+      refute main =~ ~s("PORT")
+      assert main =~ "container_port = 4000"
+      assert main =~ "my-app-production-${data.google_project.current.number}"
+    end
+
+    test "uses hyphens in GCP names consistently and keeps Terraform addresses" do
+      assert {:ok, files} = Engine.generate_all(@base_context)
+
+      for name <- ~w(my-app-network my-app-subnet my-app-connector my-app-runtime
+                     my-app-db-${var.environment} my-app-production) do
+        assert files.terraform_main =~ ~s("#{name}")
+      end
+
+      assert files.terraform_main =~ ~s(repository_id = "my-app")
+      assert files.terraform_main =~ ~s(resource "google_cloud_run_v2_service" "my_app")
+      assert files.terraform_outputs =~ "${var.gcp_project_id}/my-app"
+      assert files.cloudbuild =~ "my-gcp-project/my-app/my_app:$COMMIT_SHA"
+      assert files.cloudbuild =~ "'my-app-production'"
+    end
+
+    @tag :terraform
+    @tag :tmp_dir
+    test "both providers render parseable Terraform for every option", %{tmp_dir: dir} do
+      cloud_sql =
+        for vpc <- [true, false], armor <- [true, false], secrets <- [true, false] do
+          %{@base_context | use_vpc: vpc, enable_armor: armor, enable_secret_manager: secrets}
+        end
+
+      contexts = [Map.put(@base_context, :db_provider, "compute_engine") | cloud_sql]
+
+      for {context, index} <- Enum.with_index(contexts) do
+        assert {:ok, files} = Engine.generate_all(context)
+
+        for key <- [:terraform_main, :terraform_variables, :terraform_outputs] do
+          File.write!(Path.join(dir, "#{index}_#{key}.tf"), Map.fetch!(files, key))
+        end
+      end
+
+      {output, status} =
+        System.cmd("terraform", ["fmt", "-no-color", dir], stderr_to_stdout: true)
+
+      assert status == 0, output
+    end
+  end
+
   describe "render_template/2" do
     test "only exact bundled names are accepted" do
       for name <- ["./dockerfile.eex", "terraform/../dockerfile.eex", "../README.md"] do

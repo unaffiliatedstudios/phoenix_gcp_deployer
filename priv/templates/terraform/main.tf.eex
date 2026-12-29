@@ -25,10 +25,15 @@ provider "google" {
   region  = var.gcp_region
 }
 
+# The project number forms the default Cloud Run hostname.
+data "google_project" "current" {
+  project_id = var.gcp_project_id
+}
+
 # --- Artifact Registry ---
 resource "google_artifact_registry_repository" "<%= app_name %>" {
   location      = var.gcp_region
-  repository_id = "<%= app_name %>"
+  repository_id = "<%= resource_name %>"
   description   = "Docker repository for <%= app_name %>"
   format        = "DOCKER"
 }
@@ -36,12 +41,12 @@ resource "google_artifact_registry_repository" "<%= app_name %>" {
 <%= if use_vpc do %>
 # --- VPC Network ---
 resource "google_compute_network" "<%= app_name %>" {
-  name                    = "<%= app_name %>-network"
+  name                    = "<%= resource_name %>-network"
   auto_create_subnetworks = false
 }
 
 resource "google_compute_subnetwork" "<%= app_name %>" {
-  name          = "<%= app_name %>-subnet"
+  name          = "<%= resource_name %>-subnet"
   ip_cidr_range = "10.0.0.0/24"
   region        = var.gcp_region
   network       = google_compute_network.<%= app_name %>.id
@@ -49,7 +54,7 @@ resource "google_compute_subnetwork" "<%= app_name %>" {
 
 # VPC Connector for Cloud Run
 resource "google_vpc_access_connector" "<%= app_name %>" {
-  name          = "<%= app_name %>-connector"
+  name          = "<%= resource_name %>-connector"
   region        = var.gcp_region
   ip_cidr_range = "10.8.0.0/28"
   network       = google_compute_network.<%= app_name %>.name
@@ -58,7 +63,7 @@ resource "google_vpc_access_connector" "<%= app_name %>" {
 
 # --- Cloud SQL (PostgreSQL) ---
 resource "google_sql_database_instance" "<%= app_name %>" {
-  name             = "<%= app_name %>-db-${var.environment}"
+  name             = "<%= resource_name %>-db-${var.environment}"
   database_version = "<%= db_version %>"
   region           = var.gcp_region
   deletion_protection = <%= if environment == "production", do: "true", else: "false" %>
@@ -115,7 +120,7 @@ resource "google_secret_manager_secret" "db_url" {
 
 resource "google_secret_manager_secret_version" "db_url" {
   secret  = google_secret_manager_secret.db_url.id
-  secret_data = "ecto://\${google_sql_user.<%= app_name %>.name}:\${random_password.db_password.result}@/\${google_sql_database.<%= app_name %>.name}?host=/cloudsql/\${google_sql_database_instance.<%= app_name %>.connection_name}"
+  secret_data = "ecto://${google_sql_user.<%= app_name %>.name}:${random_password.db_password.result}@/${google_sql_database.<%= app_name %>.name}?host=/cloudsql/${google_sql_database_instance.<%= app_name %>.connection_name}"
 }
 
 resource "google_secret_manager_secret" "secret_key_base" {
@@ -139,27 +144,27 @@ resource "random_password" "secret_key_base" {
 
 # --- Service Account ---
 resource "google_service_account" "<%= app_name %>_runtime" {
-  account_id   = "<%= app_name %>-runtime"
+  account_id   = "<%= resource_name %>-runtime"
   display_name = "<%= app_name %> Runtime Service Account"
 }
 
 resource "google_project_iam_member" "cloud_sql_client" {
   project = var.gcp_project_id
   role    = "roles/cloudsql.client"
-  member  = "serviceAccount:\${google_service_account.<%= app_name %>_runtime.email}"
+  member  = "serviceAccount:${google_service_account.<%= app_name %>_runtime.email}"
 }
 
 <%= if enable_secret_manager do %>
 resource "google_project_iam_member" "secret_accessor" {
   project = var.gcp_project_id
   role    = "roles/secretmanager.secretAccessor"
-  member  = "serviceAccount:\${google_service_account.<%= app_name %>_runtime.email}"
+  member  = "serviceAccount:${google_service_account.<%= app_name %>_runtime.email}"
 }
 <% end %>
 
 # --- Cloud Run ---
 resource "google_cloud_run_v2_service" "<%= app_name %>" {
-  name     = "<%= app_name %>-<%= environment %>"
+  name     = "<%= resource_name %>-<%= environment %>"
   location = var.gcp_region
 
   template {
@@ -171,23 +176,23 @@ resource "google_cloud_run_v2_service" "<%= app_name %>" {
     }
 
     containers {
-      image = "\${var.gcp_region}-docker.pkg.dev/\${var.gcp_project_id}/<%= app_name %>/<%= app_name %>:latest"
+      image = "${var.gcp_region}-docker.pkg.dev/${var.gcp_project_id}/<%= resource_name %>/<%= app_name %>:latest"
+
+      # Cloud Run sets PORT from container_port and rejects an explicit PORT variable.
+      ports {
+        container_port = 4000
+      }
 
       resources {
         limits = {
           cpu    = tostring(var.cpu_count)
-          memory = "\${var.memory_mb}Mi"
+          memory = "${var.memory_mb}Mi"
         }
       }
 
       env {
         name  = "PHX_HOST"
-        value = var.domain_name != "" ? var.domain_name : "\${google_cloud_run_v2_service.<%= app_name %>.uri}"
-      }
-
-      env {
-        name  = "PORT"
-        value = "4000"
+        value = var.domain_name != "" ? var.domain_name : "<%= resource_name %>-<%= environment %>-${data.google_project.current.number}.${var.gcp_region}.run.app"
       }
 
       <%= if enable_secret_manager do %>
@@ -245,7 +250,7 @@ resource "google_cloud_run_v2_service_iam_member" "noauth" {
 <%= if enable_armor do %>
 # --- Cloud Armor ---
 resource "google_compute_security_policy" "<%= app_name %>" {
-  name = "<%= app_name %>-security-policy"
+  name = "<%= resource_name %>-security-policy"
 
   rule {
     action   = "deny(403)"

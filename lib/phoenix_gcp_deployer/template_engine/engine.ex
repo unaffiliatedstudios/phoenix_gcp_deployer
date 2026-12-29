@@ -14,13 +14,15 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
     {"vm/outputs.tf.eex", :vm_outputs, []},
     {"vm/cloudbuild.yaml.eex", :vm_cloudbuild, ~w(gcp_region service_name)a},
     {"dockerfile.eex", :dockerfile, ~w(app_name elixir_version otp_version)a},
-    {"cloudbuild.yaml.eex", :cloudbuild, ~w(app_name environment gcp_project_id gcp_region)a},
+    {"cloudbuild.yaml.eex", :cloudbuild,
+     ~w(app_name environment gcp_project_id gcp_region resource_name)a},
     {"terraform/main.tf.eex", :terraform_main,
-     ~w(app_name db_version enable_armor enable_secret_manager environment gcp_project_id use_vpc)a},
+     ~w(app_name db_version enable_armor enable_secret_manager environment gcp_project_id
+        resource_name use_vpc)a},
     {"terraform/variables.tf.eex", :terraform_variables,
      ~w(app_name cpu_count db_disk_size_gb db_tier domain_name environment gcp_project_id
         gcp_region gcp_zone max_instances memory_mb min_instances)a},
-    {"terraform/outputs.tf.eex", :terraform_outputs, [:app_name]}
+    {"terraform/outputs.tf.eex", :terraform_outputs, ~w(app_name resource_name)a}
   ]
 
   for {file, name, keys} <- @templates do
@@ -67,10 +69,16 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   @spec generate_all(render_context()) :: {:ok, generated_files()} | {:error, term()}
   def generate_all(context) do
     case Map.get(context, :db_provider, "cloud_sql") do
-      "cloud_sql" -> package(context, "terraform/", "")
+      "cloud_sql" -> cloud_sql_package(context)
       "compute_engine" -> vm_package(context)
       _ -> {:error, :unknown_database_provider}
     end
+  end
+
+  # GCP names reject underscores. Terraform addresses and database names keep app_name.
+  defp cloud_sql_package(ctx) do
+    resource_name = String.replace(ctx.app_name, "_", "-")
+    package(Map.put(ctx, :resource_name, resource_name), "terraform/", "")
   end
 
   defp vm_package(ctx) do
