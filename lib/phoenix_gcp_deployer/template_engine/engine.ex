@@ -77,12 +77,30 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
 
   # GCP names reject underscores. Terraform addresses and database names keep app_name.
   defp cloud_sql_package(ctx) do
-    resource_name = String.replace(ctx.app_name, "_", "-")
-    package(Map.put(ctx, :resource_name, resource_name), "terraform/", "")
+    with {:ok, _name} <- resource_name(ctx), do: package(ctx, "terraform/", "")
   end
 
+  defp resource_name(ctx) do
+    name = ctx |> Map.get(:app_name) |> hyphenate()
+
+    if Regex.match?(~r/\A[a-z]([a-z0-9-]*[a-z0-9])?\z/, name),
+      do: {:ok, name},
+      else: {:error, :invalid_app_name}
+  end
+
+  # Always derived from app_name. An invalid name leaves the key absent so rendering fails.
+  defp put_resource_name(ctx) do
+    case resource_name(ctx) do
+      {:ok, name} -> Map.put(ctx, :resource_name, name)
+      {:error, _reason} -> Map.delete(ctx, :resource_name)
+    end
+  end
+
+  defp hyphenate(name) when is_binary(name), do: String.replace(name, "_", "-")
+  defp hyphenate(_name), do: ""
+
   defp vm_package(ctx) do
-    service = String.replace(ctx.app_name || "", "_", "-") <> "-" <> ctx.environment
+    service = hyphenate(Map.get(ctx, :app_name)) <> "-" <> ctx.environment
 
     cond do
       not ctx.use_vpc or not ctx.enable_secret_manager ->
@@ -133,6 +151,7 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
       for key <- keys, do: quote(do: Map.fetch!(unquote(Macro.var(:context, nil)), unquote(key)))
 
     def render_template(unquote(file), context) do
+      context = put_resource_name(context)
       _ = context
       {:ok, unquote(name)(unquote_splicing(args))}
     rescue

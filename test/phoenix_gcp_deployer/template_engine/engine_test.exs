@@ -197,6 +197,40 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
       assert files.cloudbuild =~ "'my-app-production'"
     end
 
+    test "direct rendering derives the same GCP names as generate_all/1" do
+      assert {:ok, files} = Engine.generate_all(@base_context)
+
+      templates = [
+        terraform_main: "terraform/main.tf.eex",
+        terraform_outputs: "terraform/outputs.tf.eex",
+        cloudbuild: "cloudbuild.yaml.eex"
+      ]
+
+      for {key, template} <- templates,
+          context <- [@base_context, Map.put(@base_context, :resource_name, "other")] do
+        assert {:ok, content} = Engine.render_template(template, context)
+        assert content == files[key]
+      end
+    end
+
+    test "invalid application names return errors without raising" do
+      invalid = [nil, "", 123, :my_app, "MyApp", "1app", "my app", "my_app_", "a\"b", "app\n"]
+      contexts = Enum.map(invalid, &%{@base_context | app_name: &1})
+
+      for context <- [Map.delete(@base_context, :app_name) | contexts] do
+        assert {:error, :invalid_app_name} = Engine.generate_all(context)
+
+        for template <- ~w(terraform/main.tf.eex terraform/outputs.tf.eex cloudbuild.yaml.eex) do
+          assert {:error, {:render_error, ^template}} = Engine.render_template(template, context)
+        end
+      end
+
+      for name <- [nil, "", 123, :my_app, "MyApp", "my app"] do
+        context = Map.merge(@base_context, %{app_name: name, db_provider: "compute_engine"})
+        assert {:error, :invalid_vm_names} = Engine.generate_all(context)
+      end
+    end
+
     @tag :terraform
     @tag :tmp_dir
     test "both providers render parseable Terraform for every option", %{tmp_dir: dir} do
@@ -240,8 +274,8 @@ defmodule PhoenixGcpDeployer.TemplateEngine.EngineTest do
     property "app_name always appears in all generated files" do
       check all(
               app_name <-
-                StreamData.string(:alphanumeric, min_length: 3, max_length: 20)
-                |> StreamData.filter(&Regex.match?(~r/^[a-z]/, &1))
+                StreamData.string([?a..?z, ?0..?9, ?_], min_length: 1, max_length: 18)
+                |> StreamData.map(&("a" <> &1 <> "z"))
             ) do
         context = %{@base_context | app_name: app_name}
 
