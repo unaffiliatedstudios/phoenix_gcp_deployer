@@ -10,5 +10,5 @@ output "cloud_sql_connection_name" {
 
 output "artifact_registry_url" {
   description = "Artifact Registry Docker repository URL"
-  value       = "${var.gcp_region}-docker.pkg.dev/${var.gcp_project_id}/<%= app_name %>"
+  value       = "${var.gcp_region}-docker.pkg.dev/${var.gcp_project_id}/<%= resource_name %>"
 }

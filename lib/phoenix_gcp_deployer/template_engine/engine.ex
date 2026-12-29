@@ -14,13 +14,15 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
     {"vm/outputs.tf.eex", :vm_outputs, []},
     {"vm/cloudbuild.yaml.eex", :vm_cloudbuild, ~w(gcp_region service_name)a},
     {"dockerfile.eex", :dockerfile, ~w(app_name elixir_version otp_version)a},
-    {"cloudbuild.yaml.eex", :cloudbuild, ~w(app_name environment gcp_project_id gcp_region)a},
+    {"cloudbuild.yaml.eex", :cloudbuild,
+     ~w(app_name environment gcp_project_id gcp_region resource_name)a},
     {"terraform/main.tf.eex", :terraform_main,
-     ~w(app_name db_version enable_armor enable_secret_manager environment gcp_project_id use_vpc)a},
+     ~w(app_name db_version enable_armor enable_secret_manager environment gcp_project_id
+        resource_name use_vpc)a},
     {"terraform/variables.tf.eex", :terraform_variables,
      ~w(app_name cpu_count db_disk_size_gb db_tier domain_name environment gcp_project_id
         gcp_region gcp_zone max_instances memory_mb min_instances)a},
-    {"terraform/outputs.tf.eex", :terraform_outputs, [:app_name]}
+    {"terraform/outputs.tf.eex", :terraform_outputs, ~w(app_name resource_name)a}
   ]
 
   for {file, name, keys} <- @templates do
@@ -67,14 +69,38 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
   @spec generate_all(render_context()) :: {:ok, generated_files()} | {:error, term()}
   def generate_all(context) do
     case Map.get(context, :db_provider, "cloud_sql") do
-      "cloud_sql" -> package(context, "terraform/", "")
+      "cloud_sql" -> cloud_sql_package(context)
       "compute_engine" -> vm_package(context)
       _ -> {:error, :unknown_database_provider}
     end
   end
 
+  # GCP names reject underscores. Terraform addresses and database names keep app_name.
+  defp cloud_sql_package(ctx) do
+    with {:ok, _name} <- resource_name(ctx), do: package(ctx, "terraform/", "")
+  end
+
+  defp resource_name(ctx) do
+    name = ctx |> Map.get(:app_name) |> hyphenate()
+
+    if Regex.match?(~r/\A[a-z]([a-z0-9-]*[a-z0-9])?\z/, name),
+      do: {:ok, name},
+      else: {:error, :invalid_app_name}
+  end
+
+  # Always derived from app_name. An invalid name leaves the key absent so rendering fails.
+  defp put_resource_name(ctx) do
+    case resource_name(ctx) do
+      {:ok, name} -> Map.put(ctx, :resource_name, name)
+      {:error, _reason} -> Map.delete(ctx, :resource_name)
+    end
+  end
+
+  defp hyphenate(name) when is_binary(name), do: String.replace(name, "_", "-")
+  defp hyphenate(_name), do: ""
+
   defp vm_package(ctx) do
-    service = String.replace(ctx.app_name || "", "_", "-") <> "-" <> ctx.environment
+    service = hyphenate(Map.get(ctx, :app_name)) <> "-" <> ctx.environment
 
     cond do
       not ctx.use_vpc or not ctx.enable_secret_manager ->
@@ -125,6 +151,7 @@ defmodule PhoenixGcpDeployer.TemplateEngine.Engine do
       for key <- keys, do: quote(do: Map.fetch!(unquote(Macro.var(:context, nil)), unquote(key)))
 
     def render_template(unquote(file), context) do
+      context = put_resource_name(context)
       _ = context
       {:ok, unquote(name)(unquote_splicing(args))}
     rescue

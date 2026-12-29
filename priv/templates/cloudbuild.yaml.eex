@@ -8,9 +8,9 @@ steps:
     args:
       - 'build'
       - '-t'
-      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:$COMMIT_SHA'
+      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:$COMMIT_SHA'
       - '-t'
-      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:latest'
+      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:latest'
       - '.'
     id: 'build-image'
 
@@ -18,14 +18,14 @@ steps:
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - 'push'
-      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:$COMMIT_SHA'
+      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:$COMMIT_SHA'
     id: 'push-sha-tag'
     waitFor: ['build-image']
 
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - 'push'
-      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:latest'
+      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:latest'
     id: 'push-latest-tag'
     waitFor: ['build-image']
 
@@ -36,7 +36,7 @@ steps:
       - 'run'
       - 'jobs'
       - 'execute'
-      - '<%= app_name %>-migrate-${SHORT_SHA}'
+      - '<%= resource_name %>-migrate-${SHORT_SHA}'
       - '--region'
       - '<%= gcp_region %>'
       - '--wait'
@@ -49,9 +49,9 @@ steps:
     args:
       - 'run'
       - 'deploy'
-      - '<%= app_name %>-<%= environment %>'
+      - '<%= resource_name %>-<%= environment %>'
       - '--image'
-      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:$COMMIT_SHA'
+      - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:$COMMIT_SHA'
       - '--region'
       - '<%= gcp_region %>'
       - '--platform'
@@ -60,8 +60,8 @@ steps:
     waitFor: ['run-migrations']
 
 images:
-  - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:$COMMIT_SHA'
-  - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= app_name %>/<%= app_name %>:latest'
+  - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:$COMMIT_SHA'
+  - '<%= gcp_region %>-docker.pkg.dev/<%= gcp_project_id %>/<%= resource_name %>/<%= app_name %>:latest'
 
 options:
   logging: CLOUD_LOGGING_ONLY
